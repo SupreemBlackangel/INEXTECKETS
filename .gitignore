@@ -1,0 +1,10 @@
+node_modules/
+data/
+.wrangler/
+.build/
+.dev.vars
+.env*
+!.env.example
+test-results/
+playwright-report/
+*.sqlite*

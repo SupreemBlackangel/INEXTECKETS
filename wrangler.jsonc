@@ -1,0 +1,35 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "sanad-support-desk",
+	"main": "src/worker.js",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": false,
+	"preview_urls": false,
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"run_worker_first": true
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "sanad-support",
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		},
+		{
+			"binding": "sanad_support",
+			"database_name": "sanad-support",
+			"database_id": "7261ae35-988a-42c0-aa12-550bd31fd88f",
+			"remote": true
+		}
+	],
+	"vars": {
+		"APP_ORIGIN": "https://support.example.com",
+		"ACCESS_TEAM_DOMAIN": "REPLACE.cloudflareaccess.com",
+		"ACCESS_AUD": "REPLACE_WITH_ACCESS_APPLICATION_AUD"
+	},
+	"observability": {
+		"enabled": false
+	}
+}

@@ -1,0 +1,33 @@
+{
+  "name": "sanad-support-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/local-server.js",
+    "test": "node --test test/*.test.js",
+    "test:browser": "node test/browser.mjs",
+    "cf:dev": "wrangler dev",
+    "cf:check": "wrangler deploy --dry-run --outdir .build",
+    "cf:whoami": "wrangler whoami",
+    "cf:deploy": "node scripts/check-config.js && wrangler deploy",
+    "start:render": "node src/local-server.js --render"
+  },
+  "dependencies": {
+    "jose": "^6.1.0",
+    "pg": "8.23.1"
+  },
+  "overrides": {
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.56.0",
+    "miniflare": "^5.20261129.0-beta",
+    "prettier": "^3.10.1",
+    "wrangler": "^4.0.0"
+  }
+}

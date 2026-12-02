@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: inex-tickets
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run start:render
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: DATABASE_URL
+        sync: false
+      - key: INEX_ADMIN_EMAIL
+        sync: false
+      - key: INEX_ADMIN_NAME
+        sync: false
+      - key: INEX_ADMIN_PASSWORD
+        sync: false
