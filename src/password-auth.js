@@ -1,6 +1,6 @@
 import { scrypt, randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { createApp, json, body, fail, text, userInput } from "./app.js";
+import { admin, createApp, json, body, fail, text, userInput } from "./app.js";
 const derive = promisify(scrypt),
   digest = (v) => createHash("sha256").update(v).digest("hex");
 export async function hashPassword(password) {
@@ -26,6 +26,9 @@ async function verifyPassword(password, hash) {
   return timingSafeEqual(actual, Buffer.from(key, "hex"));
 }
 export async function createPasswordApp({ db, origin, assets, allowSetup }) {
+  await db.run(
+    "CREATE TABLE IF NOT EXISTS employee_invite (id INTEGER PRIMARY KEY CHECK(id=1), code_digest TEXT NOT NULL)",
+  );
   const secure = new URL(origin).protocol === "https:" ? "; Secure" : "";
   const dummyHash = await hashPassword(randomBytes(24).toString("hex"));
   function session(req) {
@@ -43,6 +46,73 @@ export async function createPasswordApp({ db, origin, assets, allowSetup }) {
     );
   }
   async function authRoutes(req, path) {
+    if (path === "/api/employee-invite") {
+      const user = await authenticate(req);
+      if (!user) fail(401, "سجّل الدخول للمتابعة");
+      admin(user);
+      if (req.method === "GET")
+        return json({
+          active: Boolean(
+            await db.first("SELECT id FROM employee_invite WHERE id=1"),
+          ),
+        });
+      if (req.method === "POST") {
+        const code = randomBytes(24).toString("base64url");
+        await db.run(
+          "INSERT INTO employee_invite(id,code_digest) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET code_digest=excluded.code_digest",
+          [digest(code)],
+        );
+        return json({ code }, 201);
+      }
+      if (req.method === "DELETE") {
+        await db.run("DELETE FROM employee_invite WHERE id=1");
+        return json({ active: false });
+      }
+    }
+    if (path === "/api/register" && req.method === "POST") {
+      const b = await body(req);
+      const code = typeof b.code === "string" ? b.code.trim() : "";
+      const invalidCode =
+        "رمز تسجيل الموظفين غير صالح. اطلب رمزًا ساريًا من مدير النظام.";
+      if (!/^[A-Za-z0-9_-]{32}$/.test(code)) fail(403, invalidCode);
+      const codeDigest = digest(code);
+      const invite = await db.first(
+        "SELECT code_digest FROM employee_invite WHERE id=1",
+      );
+      if (
+        !invite ||
+        !timingSafeEqual(
+          Buffer.from(invite.code_digest, "hex"),
+          Buffer.from(codeDigest, "hex"),
+        )
+      )
+        fail(403, invalidCode);
+      const v = userInput({ ...b, role: "requester" });
+      const hash = await hashPassword(b.password);
+      const [created] = await db.batch([
+        [
+          "INSERT INTO users(email,name,role,password_hash) SELECT ?,?,'requester',? WHERE EXISTS(SELECT 1 FROM employee_invite WHERE id=1 AND code_digest=?) ON CONFLICT(email) DO NOTHING",
+          [v.email, v.name, hash, codeDigest],
+        ],
+        [
+          "INSERT INTO user_events(actor_id,target_id,action,details) SELECT id,id,'created',? FROM users WHERE email=? AND password_hash=?",
+          [
+            JSON.stringify({ ...v, source: "employee_registration" }),
+            v.email,
+            hash,
+          ],
+        ],
+      ]);
+      if (!created.changes) {
+        const stillActive = await db.first(
+          "SELECT id FROM employee_invite WHERE id=1 AND code_digest=?",
+          [codeDigest],
+        );
+        if (!stillActive) fail(403, invalidCode);
+        fail(409, "البريد مسجل مسبقًا");
+      }
+      return json({ ok: true }, 201);
+    }
     if (path === "/api/setup" && req.method === "POST") {
       if (!allowSetup) fail(404, "الصفحة المطلوبة غير موجودة");
       if (await db.first("SELECT id FROM users LIMIT 1"))

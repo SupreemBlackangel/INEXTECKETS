@@ -94,7 +94,7 @@ function scope(u) {
 function ticketOut(t) {
   return { ...t, number: `SUP-${String(t.id).padStart(6, "0")}` };
 }
-function admin(u) {
+export function admin(u) {
   if (u.role !== "admin") fail(403, "هذه العملية متاحة للمدير فقط");
 }
 function monthRange(value) {

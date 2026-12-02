@@ -248,11 +248,14 @@ function brand() {
     node("div", { class: "brand-caption" }, companyName()),
   );
 }
+let registeringEmployee = false;
 async function authScreen(refreshConfig = true) {
   if (refreshConfig || !config) config = await api("/config");
   const setup = config.setup;
+  const canRegister = config.mode === "local" && !setup;
+  const registering = canRegister && registeringEmployee;
   const form = node("form", {}, errorBox());
-  if (setup)
+  if (setup || registering)
     form.append(
       field(
         tr("الاسم الكامل", "Full name"),
@@ -265,7 +268,9 @@ async function authScreen(refreshConfig = true) {
     );
   form.append(
     field(
-      tr("البريد الإلكتروني", "Email address"),
+      registering
+        ? tr("البريد الإلكتروني للعمل", "Work email")
+        : tr("البريد الإلكتروني", "Email address"),
       input("email", "email", {
         required: true,
         maxlength: 254,
@@ -276,26 +281,63 @@ async function authScreen(refreshConfig = true) {
       tr("كلمة المرور", "Password"),
       input("password", "password", {
         required: true,
-        minlength: setup ? 12 : 1,
+        minlength: setup || registering ? 12 : 1,
         maxlength: 128,
-        autocomplete: setup ? "new-password" : "current-password",
+        autocomplete:
+          setup || registering ? "new-password" : "current-password",
       }),
-      setup
+      setup || registering
         ? tr(
             "استخدم كلمة مرور من 12 حرفًا على الأقل.",
             "Use a password of at least 12 characters.",
           )
         : null,
     ),
+  );
+  if (registering)
+    form.append(
+      field(
+        tr("رمز تسجيل الموظفين", "Employee registration code"),
+        input("code", "text", {
+          required: true,
+          maxlength: 32,
+          autocomplete: "off",
+          autocapitalize: "none",
+          spellcheck: "false",
+          dir: "ltr",
+        }),
+        tr(
+          "اطلب الرمز من مدير النظام.",
+          "Ask your administrator for the code.",
+        ),
+      ),
+    );
+  form.append(
     node(
       "button",
       { type: "submit", class: "primary" },
       setup
         ? tr("إنشاء حساب المدير", "Create administrator account")
-        : tr("تسجيل الدخول", "Sign in"),
+        : registering
+          ? tr("إنشاء حساب", "Create account")
+          : tr("تسجيل الدخول", "Sign in"),
     ),
   );
   formSubmit(form, async (b) => {
+    if (registering) {
+      await api("/register", "POST", b);
+      registeringEmployee = false;
+      await authScreen(false);
+      $("#email").value = b.email;
+      $("#password").focus();
+      notify(
+        tr(
+          "تم إنشاء حساب مقدم الطلب. يمكنك تسجيل الدخول الآن.",
+          "Your requester account is ready. You can now sign in.",
+        ),
+      );
+      return;
+    }
     if (setup) {
       await api("/setup", "POST", b);
       config.setup = false;
@@ -356,7 +398,9 @@ async function authScreen(refreshConfig = true) {
             {},
             setup
               ? tr("إعداد النظام لأول مرة", "Set up the support desk")
-              : tr("تسجيل الدخول", "Sign in"),
+              : registering
+                ? tr("تسجيل موظف جديد", "Employee registration")
+                : tr("تسجيل الدخول", "Sign in"),
           ),
           node(
             "p",
@@ -366,12 +410,29 @@ async function authScreen(refreshConfig = true) {
                   "أنشئ حساب المدير لبدء استقبال طلبات الدعم.",
                   "Create an administrator account to start receiving support requests.",
                 )
-              : tr(
-                  "سجّل الدخول لمتابعة طلبات الدعم الفني.",
-                  "Sign in to manage and track support requests.",
-                ),
+              : registering
+                ? tr(
+                    "أنشئ حساب مقدم طلب لإرسال تذاكر الدعم ومتابعتها.",
+                    "Create a requester account to submit and track support tickets.",
+                  )
+                : tr(
+                    "سجّل الدخول لمتابعة طلبات الدعم الفني.",
+                    "Sign in to manage and track support requests.",
+                  ),
           ),
           config.mode === "local" ? form : access,
+          canRegister &&
+            button(
+              registering
+                ? tr("العودة إلى تسجيل الدخول", "Back to sign in")
+                : tr("إنشاء حساب موظف", "Create an employee account"),
+              safe(async () => {
+                registeringEmployee = !registering;
+                await authScreen(false);
+                $(registeringEmployee ? "#name" : "#email").focus();
+              }),
+              "auth-switch",
+            ),
         ),
       ),
     ),
@@ -1071,25 +1132,96 @@ async function reports() {
     ),
   ];
 }
+function employeeInvitePanel(invite) {
+  const status = node("p", { class: "muted", role: "status" });
+  const code = input("employee-invite-code", "text", {
+    readonly: true,
+    dir: "ltr",
+  });
+  const codeField = field(
+    tr("رمز التسجيل الجديد", "New registration code"),
+    code,
+    tr(
+      "انسخ الرمز الآن وأرسله للموظفين فقط. يظهر مرة واحدة بعد إنشائه.",
+      "Copy the code now and share it only with employees. It is shown once when generated.",
+    ),
+  );
+  codeField.hidden = true;
+  const generate = button(
+    tr("إنشاء رمز تسجيل", "Generate registration code"),
+    safe(async () => {
+      revoke.disabled = true;
+      try {
+        const result = await api("/employee-invite", "POST", {});
+        code.value = result.code;
+        codeField.hidden = false;
+        renderStatus(true);
+        code.focus();
+        code.select();
+      } finally {
+        revoke.disabled = false;
+      }
+    }),
+  );
+  const revoke = button(
+    tr("إيقاف رمز التسجيل", "Revoke registration code"),
+    safe(async () => {
+      generate.disabled = true;
+      try {
+        await api("/employee-invite", "DELETE", {});
+        code.value = "";
+        codeField.hidden = true;
+        renderStatus(false);
+        generate.focus();
+      } finally {
+        generate.disabled = false;
+      }
+    }),
+  );
+  function renderStatus(active) {
+    status.textContent = active
+      ? tr(
+          "رمز تسجيل الموظفين مفعّل. إنشاء رمز جديد يلغي الرمز السابق.",
+          "An employee registration code is active. Generating a new one replaces the previous code.",
+        )
+      : tr(
+          "التسجيل متوقف إلى أن تنشئ رمزًا للموظفين.",
+          "Registration is closed until you generate a code for employees.",
+        );
+    revoke.hidden = !active;
+  }
+  renderStatus(invite.active);
+  return node(
+    "section",
+    { class: "panel" },
+    node("h2", {}, tr("تسجيل الموظفين", "Employee registration")),
+    status,
+    codeField,
+    node("div", { class: "actions" }, generate, revoke),
+  );
+}
 async function users() {
-  const list = await api("/users"),
-    form = node(
-      "form",
-      {},
-      errorBox(),
-      field(
-        tr("اسم المستخدم", "User name"),
-        input("user-name", "text", { required: true, maxlength: 100 }),
-      ),
-      field(
-        tr("بريد المستخدم", "User email"),
-        input("user-email", "email", { required: true, maxlength: 254 }),
-      ),
-      field(
-        tr("صلاحية المستخدم", "User role"),
-        select("user-role", roles, "requester"),
-      ),
-    );
+  const [list, invite] = await Promise.all([
+    api("/users"),
+    config.mode === "local" ? api("/employee-invite") : null,
+  ]);
+  const form = node(
+    "form",
+    {},
+    errorBox(),
+    field(
+      tr("اسم المستخدم", "User name"),
+      input("user-name", "text", { required: true, maxlength: 100 }),
+    ),
+    field(
+      tr("بريد المستخدم", "User email"),
+      input("user-email", "email", { required: true, maxlength: 254 }),
+    ),
+    field(
+      tr("صلاحية المستخدم", "User role"),
+      select("user-role", roles, "requester"),
+    ),
+  );
   if (config.mode === "local")
     form.append(
       field(
@@ -1138,6 +1270,7 @@ async function users() {
         "Manage accounts and roles. Disabling a user revokes access immediately.",
       ),
     ),
+    invite && employeeInvitePanel(invite),
     node(
       "div",
       { class: "user-grid" },

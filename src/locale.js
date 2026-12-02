@@ -20,6 +20,10 @@ const english = new Map([
   ["سجّل الدخول للمتابعة", "Sign in to continue."],
   ["البريد مسجل مسبقًا", "This email address is already registered."],
   [
+    "رمز تسجيل الموظفين غير صالح. اطلب رمزًا ساريًا من مدير النظام.",
+    "Invalid employee registration code. Ask your administrator for an active code.",
+  ],
+  [
     "لا يمكنك تغيير صلاحيات حسابك من هنا",
     "You cannot change your own role here.",
   ],
