@@ -1,4 +1,10 @@
 import { translateFor } from "./locale.js";
+import {
+  attachmentType,
+  encodeTicketFile,
+  readTicketFile,
+  serveTicketFile,
+} from "./ticket-files.js";
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -84,12 +90,16 @@ export const priorities = {
 };
 const ticketSelect =
   "SELECT t.*,u.name requester_name,a.name assignee_name FROM tickets t JOIN users u ON u.id=t.requester_id LEFT JOIN users a ON a.id=t.assignee_id";
+const visibleTicket =
+  "NOT EXISTS(SELECT 1 FROM ticket_removals r WHERE r.ticket_id=t.id)";
 function scope(u) {
-  return u.role === "admin"
-    ? { sql: "1=1", args: [] }
-    : u.role === "technician"
-      ? { sql: "(t.assignee_id=? OR t.requester_id=?)", args: [u.id, u.id] }
-      : { sql: "t.requester_id=?", args: [u.id] };
+  const access =
+    u.role === "admin"
+      ? { sql: "1=1", args: [] }
+      : u.role === "technician"
+        ? { sql: "(t.assignee_id=? OR t.requester_id=?)", args: [u.id, u.id] }
+        : { sql: "t.requester_id=?", args: [u.id] };
+  return { sql: `${visibleTicket} AND ${access.sql}`, args: access.args };
 }
 function ticketOut(t) {
   return { ...t, number: `SUP-${String(t.id).padStart(6, "0")}` };
@@ -220,7 +230,7 @@ export function createApp({
         target.role === "technician" &&
         (active === 0 || role !== "technician") &&
         (await db.first(
-          "SELECT id FROM tickets WHERE assignee_id=? AND status<>'closed' LIMIT 1",
+          `SELECT id FROM tickets t WHERE assignee_id=? AND status<>'closed' AND ${visibleTicket} LIMIT 1`,
           [id],
         ))
       )
@@ -301,7 +311,9 @@ export function createApp({
         pageSize: 30,
       });
     }
-    const tm = path.match(/^\/api\/tickets\/(\d+)$/);
+    const tm = path.match(
+      /^\/api\/tickets\/(\d+)(\/attachments(?:\/([a-f0-9-]{36}))?)?$/,
+    );
     if (tm) {
       const id = Number(tm[1]),
         s = scope(user),
@@ -310,20 +322,152 @@ export function createApp({
           ...s.args,
         ]);
       if (!t) fail(404, "التذكرة غير موجودة أو ليست ضمن صلاحياتك");
+      const ownOpen = t.requester_id === user.id && t.status === "open";
+      const canEdit = user.role === "admin" || ownOpen;
+      if (tm[2]) {
+        const attachmentId = tm[3];
+        const canAttach =
+          t.status !== "closed" &&
+          (user.role === "admin" ||
+            t.requester_id === user.id ||
+            t.assignee_id === user.id);
+        if (!attachmentId && request.method === "POST") {
+          if (!canAttach) fail(403, "لا يمكنك تغيير مرفقات هذه التذكرة");
+          const name = text(
+            url.searchParams
+              .get("name")
+              ?.replace(/[\\/\u0000-\u001f\u007f]/g, "_"),
+            1,
+            160,
+            "اسم المرفق",
+          );
+          const bytes = await readTicketFile(request);
+          if (!bytes) fail(413, "حجم المرفق أكبر من 1 ميغابايت");
+          const type = attachmentType(bytes, name);
+          if (!type) fail(415, "صيغة المرفق غير مدعومة");
+          const fileId = crypto.randomUUID();
+          const result = await db.run(
+            `INSERT INTO ticket_attachments(id,ticket_id,actor_id,slot,name,media_type,bytes,contents)
+             SELECT ?,t.id,CAST(? AS INTEGER),slots.slot,?,?,CAST(? AS INTEGER),?
+             FROM tickets t CROSS JOIN (SELECT 1 slot UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) slots
+             WHERE t.id=? AND t.version=? AND ${visibleTicket}
+               AND NOT EXISTS(SELECT 1 FROM ticket_attachments a WHERE a.ticket_id=t.id AND a.slot=slots.slot)
+             ORDER BY slots.slot LIMIT 1
+             ON CONFLICT(ticket_id,slot) DO NOTHING`,
+            [
+              fileId,
+              user.id,
+              name,
+              type,
+              bytes.length,
+              encodeTicketFile(bytes),
+              id,
+              t.version,
+            ],
+          );
+          if (!result.changes)
+            fail(
+              409,
+              "تعذر إضافة المرفق. أعد تحميل التذكرة وتحقق من حد المرفقات",
+            );
+          return json({ id: fileId }, 201);
+        }
+        if (attachmentId && request.method === "GET") {
+          const file = await db.first(
+            "SELECT name,media_type,contents FROM ticket_attachments WHERE id=? AND ticket_id=?",
+            [attachmentId, id],
+          );
+          if (!file) fail(404, "المرفق غير موجود");
+          return serveTicketFile(file);
+        }
+        if (attachmentId && request.method === "DELETE") {
+          if (!canAttach) fail(403, "لا يمكنك تغيير مرفقات هذه التذكرة");
+          const r = await db.run(
+            `DELETE FROM ticket_attachments WHERE id=? AND ticket_id=?
+             AND (actor_id=? OR CAST(? AS INTEGER)=1)
+             AND EXISTS(SELECT 1 FROM tickets t WHERE t.id=? AND t.version=? AND ${visibleTicket})`,
+            [
+              attachmentId,
+              id,
+              user.id,
+              Number(user.role === "admin"),
+              id,
+              t.version,
+            ],
+          );
+          if (!r.changes) fail(404, "المرفق غير موجود");
+          return json({ ok: true });
+        }
+        fail(404, "الصفحة المطلوبة غير موجودة");
+      }
       if (request.method === "GET")
         return json({
           ticket: ticketOut(t),
+          attachments: await db.all(
+            "SELECT id,actor_id,name,media_type,bytes FROM ticket_attachments WHERE ticket_id=? ORDER BY slot",
+            [id],
+          ),
           history: await db.all(
             "SELECT e.*,u.name actor_name FROM ticket_events e JOIN users u ON u.id=e.actor_id WHERE ticket_id=? ORDER BY e.id",
             [id],
           ),
         });
+      if (request.method === "DELETE") {
+        if (!canEdit) fail(403, "لا يمكنك تعديل هذه التذكرة أو حذفها");
+        const b = await body(request);
+        const r = await db.run(
+          `INSERT INTO ticket_removals(ticket_id,actor_id,removed_at) SELECT id,CAST(? AS INTEGER),? FROM tickets WHERE id=? AND version=?${db.ticketRemovalLock ?? ""} ON CONFLICT(ticket_id) DO NOTHING`,
+          [
+            user.id,
+            new Date().toISOString(),
+            id,
+            b.version === t.version ? t.version : -1,
+          ],
+        );
+        if (!r.changes) fail(409, "تم تعديل التذكرة؛ أعد تحميلها");
+        return json({ ok: true });
+      }
       if (request.method === "PATCH") {
         const b = await body(request);
         if (!Number.isInteger(b.version))
           fail(400, "أعد تحميل التذكرة قبل الحفظ");
         if (b.version !== t.version)
           fail(409, "تم تعديل التذكرة بواسطة مستخدم آخر؛ أعد فتحها");
+        if (b.title !== undefined || b.description !== undefined) {
+          if (!canEdit) fail(403, "لا يمكنك تعديل هذه التذكرة أو حذفها");
+          if (
+            b.assignee_id !== undefined ||
+            b.priority !== undefined ||
+            b.status !== undefined
+          )
+            fail(400, "احفظ كل تغيير على حدة");
+          const title =
+            b.title === undefined
+              ? t.title
+              : text(b.title, 1, 200, "عنوان التذكرة (حتى 200 حرف)");
+          const description =
+            b.description === undefined
+              ? t.description
+              : text(b.description, 1, 10000, "وصف المشكلة (حتى 10000 حرف)");
+          if (title === t.title && description === t.description)
+            fail(400, "لم تحدد تغييرًا للحفظ");
+          const r = await db.run(
+            `UPDATE tickets AS t SET title=?,description=?,last_actor_id=?,change_reason='',updated_at=?,version=version+1
+             WHERE id=? AND version=? AND ${visibleTicket}`,
+            [
+              title,
+              description,
+              user.id,
+              new Date().toISOString(),
+              id,
+              t.version,
+            ],
+          );
+          if (!r.changes) fail(409, "تم تعديل التذكرة؛ أعد تحميلها");
+          return json(
+            ticketOut(await db.first(ticketSelect + " WHERE t.id=?", [id])),
+          );
+        }
         let status = t.status,
           assignee = t.assignee_id,
           p = t.priority,
@@ -388,7 +532,7 @@ export function createApp({
         // D1 includes audit-trigger writes in meta.changes; zero alone means the version guard lost.
         const now = new Date().toISOString(),
           r = await db.run(
-            "UPDATE tickets SET status=?,assignee_id=?,priority=?,last_actor_id=?,change_reason=?,updated_at=?,closed_at=?,version=version+1 WHERE id=? AND version=?",
+            `UPDATE tickets AS t SET status=?,assignee_id=?,priority=?,last_actor_id=?,change_reason=?,updated_at=?,closed_at=?,version=version+1 WHERE id=? AND version=? AND ${visibleTicket}`,
             [
               status,
               assignee,
@@ -396,7 +540,11 @@ export function createApp({
               user.id,
               reason,
               now,
-              status === "closed" ? now : null,
+              status === t.status
+                ? t.closed_at
+                : status === "closed"
+                  ? now
+                  : null,
               id,
               t.version,
             ],
@@ -433,7 +581,7 @@ export function createApp({
           [start, end],
         );
       const count = await db.first(
-        "SELECT COUNT(*) total FROM tickets WHERE created_at>=? AND created_at<?",
+        `SELECT COUNT(*) total FROM tickets t WHERE created_at>=? AND created_at<? AND ${visibleTicket}`,
         [start, end],
       );
       if (count.total > 10000)
@@ -441,13 +589,13 @@ export function createApp({
       const items = (
           await db.all(
             ticketSelect +
-              " WHERE t.created_at>=? AND t.created_at<? ORDER BY t.id",
+              ` WHERE t.created_at>=? AND t.created_at<? AND ${visibleTicket} ORDER BY t.id`,
             [start, end],
           )
         ).map(ticketOut),
         backlog = await db.first(
-          "SELECT COUNT(*) count FROM tickets t WHERE t.created_at<? AND (SELECT (e.after_json->>'status') FROM ticket_events e WHERE e.ticket_id=t.id AND e.created_at<? ORDER BY e.id DESC LIMIT 1)<>'closed'",
-          [end, end],
+          "SELECT COUNT(*) count FROM tickets t WHERE t.created_at<? AND (SELECT (e.after_json->>'status') FROM ticket_events e WHERE e.ticket_id=t.id AND e.created_at<? ORDER BY e.id DESC LIMIT 1)<>'closed' AND NOT EXISTS(SELECT 1 FROM ticket_removals r WHERE r.ticket_id=t.id AND r.removed_at<?)",
+          [end, end, end],
         );
       if (path.endsWith(".csv")) {
         const tr = translateFor(request);

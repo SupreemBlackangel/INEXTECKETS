@@ -93,6 +93,7 @@ export async function createPostgresApp({
       }),
     ticketSearch:
       "(strpos(lower(t.title),lower(?))>0 OR strpos('SUP-' || lpad(t.id::text,greatest(6,length(t.id::text)),'0'),upper(?))>0)",
+    ticketRemovalLock: " FOR UPDATE",
   };
 
   try {
@@ -103,6 +104,12 @@ export async function createPostgresApp({
     await transaction(pool, async (client) => {
       await client.query("SELECT pg_advisory_xact_lock(86309412)");
       await client.query(schema);
+      await client.query(
+        await readFile(
+          new URL("../migrations/0002_ticket_files.sql", import.meta.url),
+          "utf8",
+        ),
+      );
       if ((await client.query("SELECT id FROM users LIMIT 1")).rowCount) return;
       if (
         !bootstrap?.email ||

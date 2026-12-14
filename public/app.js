@@ -116,18 +116,21 @@ function notify(message) {
   }, 6000);
 }
 async function api(path, method = "GET", data) {
+  const isFile = data instanceof File;
   const response = await fetch("/api" + path, {
     method,
     headers: {
       "accept-language": language,
       ...(data
         ? {
-            "content-type": "application/json",
+            "content-type": isFile
+              ? "application/octet-stream"
+              : "application/json",
             "x-requested-with": "support-desk",
           }
         : {}),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body: isFile ? data : data ? JSON.stringify(data) : undefined,
   });
   const b = await response.json();
   if (!response.ok) {
@@ -868,7 +871,8 @@ function newTicket() {
   modal(tr("تذكرة جديدة", "New ticket"), form);
 }
 async function ticketDetail(id) {
-  const { ticket: t, history } = await api("/tickets/" + id);
+  const path = "/tickets/" + id;
+  const { ticket: t, history, attachments = [] } = await api(path);
   const content = node(
     "div",
     {},
@@ -894,10 +898,105 @@ async function ticketDetail(id) {
     node("p", { class: "detail-description", dir: "auto" }, t.description),
   );
   const update = async (b) => {
-    await api("/tickets/" + id, "PATCH", { version: t.version, ...b });
+    await api(path, "PATCH", { version: t.version, ...b });
     notify(tr("تم حفظ التغيير", "Change saved"));
     await ticketDetail(id);
   };
+  if (
+    user.role === "admin" ||
+    (t.requester_id === user.id && t.status === "open")
+  ) {
+    content.append(
+      node(
+        "div",
+        { class: "actions ticket-tools" },
+        button(tr("تعديل التذكرة", "Edit ticket"), () => {
+          const title = input("edit-ticket-title", "text", {
+            required: true,
+            maxlength: 200,
+            value: t.title,
+          });
+          const description = node(
+            "textarea",
+            {
+              id: "edit-ticket-description",
+              name: "description",
+              dir: "auto",
+              required: true,
+              maxlength: 10000,
+              rows: 5,
+            },
+            t.description,
+          );
+          const edit = node(
+            "form",
+            {},
+            field(tr("عنوان التذكرة", "Ticket title"), title),
+            field(tr("وصف المشكلة", "Problem description"), description),
+            node(
+              "button",
+              { type: "submit", class: "primary" },
+              tr("حفظ التعديل", "Save changes"),
+            ),
+          );
+          formSubmit(edit, ({ "edit-ticket-title": title, description }) =>
+            update({ title, description }),
+          );
+          modal(tr("تعديل التذكرة", "Edit ticket"), edit);
+          title.focus();
+        }),
+        button(
+          tr("حذف التذكرة", "Remove ticket"),
+          () => {
+            modal(
+              tr("حذف التذكرة", "Remove ticket"),
+              node(
+                "div",
+                {},
+                node(
+                  "p",
+                  {},
+                  tr(
+                    "ستُزال التذكرة ومرفقاتها من العرض، ويُحتفظ بسجلها.",
+                    "The ticket and its attachments will be hidden. Its history is retained.",
+                  ),
+                ),
+                node(
+                  "div",
+                  { class: "actions" },
+                  button(
+                    tr("تأكيد الحذف", "Confirm removal"),
+                    safe(async () => {
+                      await api(path, "DELETE", { version: t.version });
+                      dialog.close();
+                      notify(
+                        tr(
+                          "حُذفت التذكرة من القائمة",
+                          "Ticket removed from the list.",
+                        ),
+                      );
+                    }),
+                    "danger",
+                  ),
+                  button(
+                    tr("إلغاء", "Cancel"),
+                    safe(() => ticketDetail(id)),
+                  ),
+                ),
+              ),
+            );
+          },
+          "danger",
+        ),
+      ),
+    );
+  }
+  const canAttach =
+    t.status !== "closed" &&
+    (user.role === "admin" ||
+      t.requester_id === user.id ||
+      t.assignee_id === user.id);
+  content.append(attachmentPanel(path, id, attachments, canAttach));
   if (user.role === "admin") {
     if (t.status !== "closed") {
       const technicians = await api("/technicians"),
@@ -1017,7 +1116,13 @@ async function ticketDetail(id) {
         return node(
           "li",
           {},
-          node("strong", {}, actions[e.action] || e.action),
+          node(
+            "strong",
+            {},
+            e.action === "edited"
+              ? tr("تعديل بيانات التذكرة", "Ticket details updated")
+              : actions[e.action] || e.action,
+          ),
           node(
             "span",
             { class: "small muted" },
@@ -1031,6 +1136,99 @@ async function ticketDetail(id) {
   );
   modal(t.title, content);
   $("#dialog-title").dir = "auto";
+}
+function attachmentPanel(path, ticketId, attachments, canAttach) {
+  const attachmentsPath = path + "/attachments";
+  const picker = input("ticket-attachment", "file", {
+    accept: ".png,.jpg,.jpeg,.webp,.pdf",
+    required: true,
+  });
+  const upload = node(
+    "form",
+    { class: "attachment-upload" },
+    field(
+      tr("اختر ملفًا", "Select a file"),
+      picker,
+      tr(
+        "PNG أو JPEG أو WebP أو PDF. حتى 1 ميغابايت للملف، و5 ملفات للتذكرة.",
+        "PNG, JPEG, WebP or PDF. Up to 1 MB per file and 5 files per ticket.",
+      ),
+    ),
+    node(
+      "button",
+      { type: "submit", class: "primary" },
+      tr("رفع المرفق", "Upload attachment"),
+    ),
+  );
+  formSubmit(upload, async () => {
+    const file = picker.files[0];
+    if (file.size > 1048576)
+      throw new Error(
+        tr("حجم المرفق أكبر من 1 ميغابايت", "The attachment exceeds 1 MB."),
+      );
+    await api(
+      attachmentsPath + "?" + new URLSearchParams({ name: file.name }),
+      "POST",
+      file,
+    );
+    notify(tr("تم رفع المرفق", "Attachment uploaded."));
+    await ticketDetail(ticketId);
+  });
+  return node(
+    "section",
+    { class: "panel ticket-attachments" },
+    node("h3", {}, tr("الصور والمرفقات", "Images and attachments")),
+    attachments.length
+      ? node(
+          "ul",
+          { class: "attachment-grid" },
+          attachments.map((item) => {
+            const href = "/api" + attachmentsPath + "/" + item.id;
+            return node(
+              "li",
+              { class: "attachment-card" },
+              item.media_type.startsWith("image/") &&
+                node(
+                  "a",
+                  {
+                    href,
+                    target: "_blank",
+                    rel: "noopener",
+                    "aria-label": item.name,
+                  },
+                  node("img", { src: href, alt: "", loading: "lazy" }),
+                ),
+              node("a", { href, download: item.name, dir: "auto" }, item.name),
+              node(
+                "span",
+                { class: "small muted" },
+                tr(
+                  `${Math.ceil(item.bytes / 1024)} كيلوبايت`,
+                  `${Math.ceil(item.bytes / 1024)} KB`,
+                ),
+              ),
+              canAttach &&
+                (user.role === "admin" || item.actor_id === user.id) &&
+                button(
+                  tr("حذف المرفق", "Remove attachment"),
+                  safe(async () => {
+                    if (
+                      !window.confirm(
+                        tr("حذف هذا المرفق؟", "Remove this attachment?"),
+                      )
+                    )
+                      return;
+                    await api(attachmentsPath + "/" + item.id, "DELETE", {});
+                    await ticketDetail(ticketId);
+                  }),
+                  "danger",
+                ),
+            );
+          }),
+        )
+      : node("p", { class: "muted" }, tr("لا توجد مرفقات.", "No attachments.")),
+    canAttach && attachments.length < 5 && upload,
+  );
 }
 async function reports() {
   const month = input("report-month", "month", {

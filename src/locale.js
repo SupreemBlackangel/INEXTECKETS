@@ -77,6 +77,22 @@ const english = new Map([
   ["وصف الحل قبل الإغلاق", "Resolution before closing"],
   ["انتقال الحالة غير مسموح", "This status change is not allowed."],
   ["لم تحدد تغييرًا للحفظ", "Select a change to save."],
+  [
+    "لا يمكنك تعديل هذه التذكرة أو حذفها",
+    "You cannot edit or remove this ticket.",
+  ],
+  [
+    "لا يمكنك تغيير مرفقات هذه التذكرة",
+    "You cannot change attachments on this ticket.",
+  ],
+  ["اسم المرفق", "Attachment name"],
+  ["المرفق غير موجود", "Attachment not found."],
+  ["صيغة المرفق غير مدعومة", "Unsupported attachment format."],
+  ["حجم المرفق أكبر من 1 ميغابايت", "The attachment exceeds 1 MB."],
+  [
+    "تعذر إضافة المرفق. أعد تحميل التذكرة وتحقق من حد المرفقات",
+    "Could not add the attachment. Reload the ticket and check the attachment limit.",
+  ],
   ["احفظ كل تغيير على حدة", "Save each change separately."],
   [
     "تم تعديل التذكرة؛ أعد تحميلها",

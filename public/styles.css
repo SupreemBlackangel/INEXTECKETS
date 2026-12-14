@@ -1,12 +1,24 @@
 :root {
   font-family: "Segoe UI", Tahoma, Arial, sans-serif;
   color: #28211d;
-  background: #f7f3ed;
+  background: #f2e8d9;
   font-size: 16px;
   line-height: 1.65;
   --ink: #28211d;
   --wood: #864a29;
-  --border: #e5dacf;
+  --border: #d7c3aa;
+  --panel-ivory: #fffaf1;
+  --walnut-grain:
+    repeating-linear-gradient(
+      88deg,
+      transparent 0 6px,
+      #d7a16c10 7px,
+      transparent 9px 15px
+    ),
+    repeating-linear-gradient(93deg, #09050322 0 2px, transparent 3px 19px),
+    linear-gradient(115deg, #24130e, #4e2b1d 51%, #28150f);
+  --carved-edge:
+    inset 0 1px #f1c79029, inset 0 -2px #12080488, 0 2px 5px #170b0655;
 }
 * {
   box-sizing: border-box;
@@ -45,9 +57,10 @@ button:disabled {
   cursor: wait;
 }
 button.primary {
-  background: var(--wood);
+  background: linear-gradient(155deg, #884e30, #582e1d);
   color: #fff;
   border-color: var(--wood);
+  box-shadow: var(--carved-edge);
 }
 button.primary:hover {
   background: #69391f;
@@ -126,6 +139,11 @@ h3 {
   padding: 4px 6px;
   border-radius: 8px;
   background: #fffaf4;
+  border: 1px solid #c8955c;
+  box-shadow:
+    0 0 0 4px #24130f,
+    0 0 0 5px #a36c3f,
+    0 7px 12px #180c086b;
 }
 .brand-logo img {
   display: block;
@@ -147,7 +165,9 @@ h3 {
   min-height: 100vh;
 }
 .sidebar {
-  background: #28211d;
+  background: var(--walnut-grain);
+  border-inline-end: 2px solid #9b693e;
+  box-shadow: inset -1px 0 #f0ba7a32;
   color: #fff;
   padding: 30px 20px;
   display: flex;
@@ -169,8 +189,9 @@ h3 {
 }
 .sidebar nav button[aria-current="page"] {
   color: #fff;
-  background: #4b3328;
+  background: linear-gradient(155deg, #694431, #362017);
   border-inline-start-color: #ecae70;
+  box-shadow: var(--carved-edge);
 }
 .sidebar nav button:hover {
   background: #3e2d23;
@@ -196,7 +217,7 @@ h3 {
   justify-content: space-between;
   align-items: center;
   padding: 16px 36px;
-  background: #fff;
+  background: linear-gradient(180deg, #fffbf4, #efe0cb);
   border-bottom: 1px solid var(--border);
   gap: 16px;
 }
@@ -225,11 +246,14 @@ h3 {
   margin-bottom: 28px;
 }
 .stat {
-  background: #fff;
+  background: linear-gradient(155deg, #fffdf8, #f7ebdc);
   border: 1px solid var(--border);
   border-radius: 9px;
   padding: 22px;
   border-top: 3px solid #b99e8b;
+  box-shadow:
+    inset 0 0 0 3px #ffffff91,
+    0 5px 15px #56371312;
 }
 .stat.open {
   border-top-color: #b98719;
@@ -249,9 +273,12 @@ h3 {
   font-variant-numeric: tabular-nums;
 }
 .panel {
-  background: #fff;
+  background: var(--panel-ivory);
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 3px #fffdf9,
+    0 6px 18px #51331e14;
   margin-bottom: 24px;
   padding: 24px;
 }
@@ -419,7 +446,8 @@ tr:last-child td {
   min-height: 100vh;
 }
 .auth-aside {
-  background: linear-gradient(145deg, #39281f, var(--ink) 65%);
+  background: var(--walnut-grain);
+  border-inline-end: 2px solid #9b693e;
   color: #fff;
   padding: 10vh 9%;
   display: flex;
@@ -483,7 +511,48 @@ tr:last-child td {
 }
 .auth-card {
   width: 100%;
-  max-width: 410px;
+  max-width: 450px;
+  padding: clamp(18px, 4vw, 34px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel-ivory);
+  box-shadow:
+    inset 0 0 0 5px #f4e7d7,
+    0 16px 36px #49311e21;
+}
+.ticket-tools {
+  margin-block: 16px 20px;
+}
+.attachment-grid {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: 10px;
+}
+.attachment-card {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  background: #f7eddf;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.attachment-card img {
+  display: block;
+  width: 100%;
+  height: 100px;
+  object-fit: contain;
+  border-radius: 5px;
+  background: #fffaf1;
+}
+.attachment-upload input[type="file"] {
+  max-width: 100%;
+  direction: ltr;
 }
 .auth-card h2 {
   font-size: 26px;
@@ -770,6 +839,7 @@ dialog::backdrop {
   }
   .panel {
     border: 0;
+    box-shadow: none;
     padding: 0;
     break-inside: auto;
   }

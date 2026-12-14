@@ -2,6 +2,7 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createLocalApp } from "./local.js";
+import { maxTicketFileBytes, ticketFileUploadPath } from "./ticket-files.js";
 const hosted = process.argv.includes("--render");
 const port = Number(process.env.PORT || 3080),
   address = new URL(
@@ -79,11 +80,15 @@ const server = http.createServer(async (req, res) => {
       res.end("Forbidden host");
       return;
     }
+    const bodyLimit =
+      req.method === "POST" && ticketFileUploadPath.test(req.url.split("?")[0])
+        ? maxTicketFileBytes
+        : 24000;
     let size = 0,
       chunks = [];
     for await (const c of req) {
       size += c.length;
-      if (size > 24000) {
+      if (size > bodyLimit) {
         res.writeHead(413);
         res.end("Request too large");
         return;

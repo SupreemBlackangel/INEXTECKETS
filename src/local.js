@@ -11,12 +11,23 @@ export async function createLocalApp({ database, origin, assets }) {
   sqlite.exec(
     "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;",
   );
-  sqlite.exec(
-    await readFile(
-      new URL("../migrations/0001_initial.sql", import.meta.url),
-      "utf8",
-    ),
-  );
+  try {
+    for (const file of [
+      "0001_initial.sql",
+      "0002_ticket_files.sql",
+      "0003_ticket_edit_audit.sql",
+    ]) {
+      sqlite.exec(
+        await readFile(
+          new URL("../migrations/" + file, import.meta.url),
+          "utf8",
+        ),
+      );
+    }
+  } catch (error) {
+    sqlite.close();
+    throw error;
+  }
   const run = (sql, args = []) => {
     const r = sqlite.prepare(sql).run(...args);
     return { changes: Number(r.changes), lastId: Number(r.lastInsertRowid) };

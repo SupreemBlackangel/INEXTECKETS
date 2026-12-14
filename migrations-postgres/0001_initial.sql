@@ -35,6 +35,7 @@ BEGIN
       WHEN NEW.status = 'closed' AND OLD.status <> 'closed' THEN 'closed'
       WHEN NEW.status <> OLD.status THEN 'status_changed'
       WHEN NEW.assignee_id IS DISTINCT FROM OLD.assignee_id THEN 'assigned'
+      WHEN NEW.title <> OLD.title OR NEW.description <> OLD.description THEN 'edited'
       ELSE 'priority_changed'
     END;
   END IF;
